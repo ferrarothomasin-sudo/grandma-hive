@@ -3,6 +3,9 @@
 import os
 import tempfile
 from collections import Counter
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("GRANDMA_DB_PATH", tempfile.mktemp(suffix=".db"))
 import app  # noqa: E402
@@ -71,5 +74,32 @@ try:
     raise AssertionError("unconfigured connector should have raised")
 except app.ConnectorNotConfigured as e:
     print(f"connector stub: fails loudly when unconfigured OK ({e})")
+
+# A committed diary keeps its original readings and knitted rows.
+with (
+    tempfile.TemporaryDirectory() as tmp,
+    patch.multiple(app, DB_PATH=":memory:", DIARY_DIR=Path(tmp)),
+    closing(app.db()) as conn,
+    patch.object(app, "db", return_value=conn),
+    patch.object(app, "date") as clock,
+    patch.object(app, "github_commit_files", return_value="https://example.org/commit/1") as commit,
+):
+    clock.today.return_value.isoformat.return_value = "2026-12-26"
+    first = app.SAMPLES_BY_ID["winter-01"]
+    second = app.SAMPLES_BY_ID["winter-07"]
+    app.knock(first)
+    saved = app.write_diary(first)
+    files = [Path(path) for path in saved["local_files"]]
+    original = [path.read_bytes() for path in files]
+    app.knock(second)
+    repeat = app.write_diary(second)
+    assert repeat["already_committed"] and repeat["local_saved"]
+    assert repeat["commit_url"] == saved["commit_url"]
+    assert repeat["status_key"] == "cozy"
+    assert [path.read_bytes() for path in files] == original, "committed diary files changed"
+    files[1].unlink()
+    assert not app.write_diary(second)["local_saved"]
+    commit.assert_called_once()
+print("diary: committed files preserved OK")
 
 print("ALL TESTS PASSED")
