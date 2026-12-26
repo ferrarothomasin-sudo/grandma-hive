@@ -450,19 +450,23 @@ Grandma says: {COPY_EN[status]}
 奶奶说：{COPY_ZH[status]}
 """
     day_dir = DIARY_DIR / today
-    day_dir.mkdir(parents=True, exist_ok=True)
-    (day_dir / "diary.md").write_text(diary_md, encoding="utf-8")
-    (day_dir / "sweater.svg").write_text(svg, encoding="utf-8")
     repo_svg_path = f"diary/{today}/sweater.svg"
     repo_diary_path = f"diary/{today}/diary.md"
 
     with db() as conn:
-        existing = conn.execute(
-            "SELECT * FROM diary_log WHERE diary_date = ?", (today,)).fetchone()
+        lookup = "SELECT * FROM diary_log WHERE diary_date = ?"
+        existing = conn.execute(lookup, (today,)).fetchone()
+        if not existing or not existing["commit_url"]:
+            day_dir.mkdir(parents=True, exist_ok=True)
+            (day_dir / "diary.md").write_text(diary_md, encoding="utf-8")
+            (day_dir / "sweater.svg").write_text(svg, encoding="utf-8")
+            # Another request may have saved the day during the file writes.
+            existing = conn.execute(lookup, (today,)).fetchone()
     if existing and existing["commit_url"]:
         return {"ok": True, "already_committed": True, "diary_date": today,
                 "status_key": existing["status_key"],
-                "commit_url": existing["commit_url"], "local_saved": True}
+                "commit_url": existing["commit_url"],
+                "local_saved": all((day_dir / name).is_file() for name in ("diary.md", "sweater.svg"))}
 
     result = {"ok": False, "diary_date": today, "status_key": status,
               "local_saved": True,
